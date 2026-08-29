@@ -34,25 +34,25 @@
   const UNITS = (ACT.UNITS = {
     worker: {
       key: 'worker', name: 'Worker', kind: 'ant', pal: 'worker',
-      cost: { leaf: 20 }, growth: 1.12,
-      size: 4.6, speed: 96, hp: 30, dmg: 4, range: 20, atk: 1.0,
-      carry: 3, harvest: .9
+      cost: { leaf: 250 },
+      size: 3.3, speed: 96, hp: 30, dmg: 4, range: 22, atk: 1.0,
+      carry: 10, harvest: .9
     },
     super: {
       key: 'super', name: 'Super Worker', kind: 'ant', pal: 'super',
-      cost: { leaf: 110, shroom: 35 }, growth: 1.14,
-      size: 5.6, speed: 140, hp: 55, dmg: 8, range: 22, atk: 1.0,
-      carry: 9, harvest: .7
+      cost: { leaf: 900, shroom: 400 },
+      size: 4.0, speed: 140, hp: 55, dmg: 8, range: 24, atk: 1.0,
+      carry: 38, harvest: .7
     },
     war: {
       key: 'war', name: 'War Ant', kind: 'ant', pal: 'war', warrior: true,
-      cost: { shroom: 85, dew: 55 }, growth: 1.16,
-      size: 6.2, speed: 96, hp: 150, dmg: 20, range: 26, atk: .8
+      cost: { shroom: 700, dew: 500 },
+      size: 4.4, speed: 96, hp: 150, dmg: 20, range: 30, atk: .8
     },
     tarantula: {
       key: 'tarantula', name: 'Tarantula', kind: 'tarantula', warrior: true,
-      cost: { leaf: 480, shroom: 340, dew: 300 }, growth: 1.2,
-      size: 6.8, speed: 76, hp: 520, dmg: 62, range: 40, atk: 1.1
+      cost: { leaf: 2500, shroom: 1800, dew: 1400 },
+      size: 5.6, speed: 76, hp: 520, dmg: 62, range: 44, atk: 1.1
     }
   });
   ACT.UNIT_ORDER = ['worker', 'super', 'war', 'tarantula'];
@@ -69,24 +69,23 @@
   /* ---------- state ---------------------------------------- */
   const S = (ACT.state = {
     t: 0,
-    res: { leaf: 60, shroom: 0, dew: 0 },
+    res: { leaf: 400, shroom: 0, dew: 0 },
     owned: { worker: 0, super: 0, war: 0, tarantula: 0 },
     ants: [],
     foes: [],
     fx: [],
     nest: 1,             // colony integrity 0..1
     wave: 1,
-    waveIn: 24,
+    waveIn: 34,
     raids: 0,
     paused: false,
     nextId: 1
   });
 
-  ACT.cost = function (key) {
-    const d = UNITS[key], n = S.owned[key], out = {};
-    for (const r in d.cost) out[r] = Math.round(d.cost[r] * Math.pow(d.growth, n));
-    return out;
-  };
+  /* Flat pricing: a worker costs the same at ant 10 and ant 10,000.
+     Income is linear in colony size, so growth compounds instead of
+     grinding to a halt against an exponential price curve. */
+  ACT.cost = function (key) { return UNITS[key].cost; };
   ACT.canAfford = function (c) {
     for (const r in c) if (S.res[r] < c[r]) return false;
     return true;
@@ -99,7 +98,14 @@
   };
 
   /* ---------- effects -------------------------------------- */
-  function fx(o) { o.age = 0; o.life = o.life || 1; S.fx.push(o); return o; }
+  const FX_CAP = 180;
+  function fx(o) {
+    if (S.fx.length >= FX_CAP) S.fx.shift();
+    o.age = 0; o.life = o.life || 1; S.fx.push(o); return o;
+  }
+  /* One float per delivery reads well at 20 ants and is a blizzard
+     at 2000, so sample them once the colony gets big. */
+  function crowded() { return S.ants.length > 90; }
   const RES_COL = (ACT.RES_COL = { leaf: '#9ee06a', shroom: '#f0dcc0', dew: '#ffd166' });
   ACT.floatText = function (x, y, text, col, big, icon) {
     fx({ kind: 'text', x, y, vy: -34, text, col: col || '#ffe6bb', life: 1.35, big: !!big, icon });
@@ -118,7 +124,10 @@
   }
 
   /* ---------- recruiting ----------------------------------- */
-  ACT.spawnAnt = function (key, silent) {
+  /* `scatter` places the ant somewhere along its commute instead of
+     at the hole — a hundred ants spawned on one spot is a brown blob,
+     the same hundred spread over their trails is a working colony. */
+  ACT.spawnAnt = function (key, silent, scatter) {
     const d = UNITS[key];
     const a = Math.random() * U.TAU, rr = COLONY.r * U.rand(.2, .7);
     const ant = {
@@ -129,8 +138,27 @@
       state: d.warrior ? 'guard' : 'out',
       pile: PILES[S.ants.filter(x => !x.def.warrior).length % 3],
       timer: 0, carry: null, carryAmt: 0, atkCd: 0, target: null,
-      orbit: Math.random() * U.TAU, slow: 0
+      orbit: Math.random() * U.TAU, slow: 0, jit: U.rand(.88, 1.12)
     };
+    if (scatter) {
+      if (d.warrior) {
+        const rr = 100 + (ant.id % 7) * 21;
+        ant.x = COLONY.x + Math.cos(ant.orbit) * rr;
+        ant.y = COLONY.y + Math.sin(ant.orbit) * rr * .72;
+      } else {
+        const p = ant.pile, t = Math.random();
+        ant.x = U.lerp(COLONY.x, p.x, t) + U.rand(-20, 20);
+        ant.y = U.lerp(COLONY.y, p.y, t) + U.rand(-16, 16);
+        if (Math.random() < .5) {
+          ant.state = 'home';
+          ant.carry = p.res; ant.carryAmt = d.carry;
+          ant.ang = Math.atan2(COLONY.y - ant.y, COLONY.x - ant.x);
+        } else {
+          ant.ang = Math.atan2(p.y - ant.y, p.x - ant.x);
+        }
+      }
+      ant.phase = Math.random() * U.TAU;
+    }
     S.ants.push(ant);
     if (!silent) { dust(ant.x, ant.y); }
     return ant;
@@ -138,8 +166,9 @@
 
   ACT.buy = function (key) {
     const c = ACT.cost(key);
-    if (!ACT.canAfford(c)) return false;
-    for (const r in c) S.res[r] -= c[r];
+    const free = !!(ACT.dev && ACT.dev.freeBuy);
+    if (!free && !ACT.canAfford(c)) return false;
+    if (!free) for (const r in c) S.res[r] -= c[r];
     S.owned[key]++;
     const a = ACT.spawnAnt(key);
     ACT.floatText(a.x, a.y - 26, UNITS[key].name + ' ready', '#9ee06a');
@@ -148,6 +177,14 @@
   };
 
   ACT.grant = function (r, n) { S.res[r] += n; };
+
+  /* The opening position: a working colony, not four ants and a hole. */
+  ACT.START = { worker: 100, war: 4 };
+  ACT.startColony = function () {
+    for (const key in ACT.START) {
+      for (let i = 0; i < ACT.START[key]; i++) { ACT.spawnAnt(key, true, true); S.owned[key]++; }
+    }
+  };
 
   /* ---------- wave director -------------------------------- */
   function spawnFoe(key, mult) {
@@ -177,13 +214,13 @@
   function launchWave() {
     const w = S.wave;
     const mult = 1 + (w - 1) * .22;
-    const n = Math.min(2 + Math.floor(w * .7), 9);
+    const n = Math.min(1 + Math.floor(w * .4), 5);
     for (let i = 0; i < n; i++) {
       const key = w < 3 ? 'beetle' : U.pick(['beetle', 'beetle', 'stinkbug']);
-      setTimeout(() => { if (!S.paused) spawnFoe(key, mult); }, i * 420);
+      setTimeout(() => { if (!S.paused) spawnFoe(key, mult); }, i * 900);
     }
-    if (w % 3 === 0) {
-      const boss = w % 9 === 0 ? 'centipede' : w % 6 === 0 ? 'mantis' : 'scorpion';
+    if (w % 4 === 0) {
+      const boss = w % 12 === 0 ? 'centipede' : w % 8 === 0 ? 'mantis' : 'scorpion';
       spawnFoe(boss, mult * 1.15);
       ACT.toast && ACT.toast(ACT.icons.at('warn', 15) + ' ' + FOES[boss].name + ' incoming!');
     }
@@ -222,8 +259,10 @@
 
   function killAnt(a, i) {
     S.ants.splice(i, 1);
-    ACT.spark(a.x, a.y, '#c76a3a', 8);
-    ACT.floatText(a.x, a.y - 14, 'KO', '#ff9a72');
+    if (!crowded() || Math.random() < .2) {
+      ACT.spark(a.x, a.y, '#c76a3a', 8);
+      ACT.floatText(a.x, a.y - 14, 'KO', '#ff9a72');
+    }
     /* Defeated units always come back — the colony rebuilds them. */
     S.pending = S.pending || [];
     S.pending.push({ key: a.key, at: S.t + 7 });
@@ -240,14 +279,16 @@
         if (S.t >= S.pending[i].at) {
           const r = S.pending.splice(i, 1)[0];
           const a = ACT.spawnAnt(r.key);
-          ACT.floatText(a.x, a.y - 24, 'respawned', '#9ee06a');
+          if (!crowded()) ACT.floatText(a.x, a.y - 24, 'respawned', '#9ee06a');
         }
       }
     }
 
     /* waves */
-    S.waveIn -= dt;
-    if (S.waveIn <= 0) { launchWave(); S.waveIn = Math.max(17, 30 - S.wave * .5); }
+    if (!(ACT.dev && ACT.dev.peace)) {
+      S.waveIn -= dt;
+      if (S.waveIn <= 0) { launchWave(); S.waveIn = Math.max(30, 48 - S.wave * .6); }
+    }
 
     /* nest slowly heals */
     if (S.nest < 1) S.nest = Math.min(1, S.nest + dt * .012);
@@ -278,7 +319,7 @@
       } else if (a.def.warrior) {
         /* patrol a slow ring around the nest */
         a.orbit += dt * .35;
-        const rr = 108 + (a.id % 3) * 26;
+        const rr = 100 + (a.id % 7) * 21;
         steer(a, COLONY.x + Math.cos(a.orbit) * rr, COLONY.y + Math.sin(a.orbit) * rr * .72, dt, a.def.speed * .5);
       } else {
         /* forage loop: nest -> pile -> nest */
@@ -294,7 +335,9 @@
             a.carry = a.pile.res;
             a.carryAmt = a.def.carry;
             a.pile.bob = 3;
-            ACT.spark(a.x, a.y - 6, a.carry === 'leaf' ? '#9ee06a' : a.carry === 'shroom' ? '#e6c9a8' : '#ffc94d', 4);
+            if (!crowded() || Math.random() < .1) {
+              ACT.spark(a.x, a.y - 6, a.carry === 'leaf' ? '#9ee06a' : a.carry === 'shroom' ? '#e6c9a8' : '#ffc94d', 4);
+            }
             a.state = 'home';
           }
         } else if (a.state === 'home') {
@@ -302,8 +345,10 @@
           if (d < COLONY.r * .8) {
             S.res[a.carry] += a.carryAmt;
             ACT.bumped && ACT.bumped(a.carry);
-            ACT.floatText(COLONY.x + U.rand(-26, 26), COLONY.y - 22,
-              '+' + a.carryAmt, RES_COL[a.carry], false, a.carry);
+            if (Math.random() < Math.min(1, 40 / S.ants.length)) {
+              ACT.floatText(COLONY.x + U.rand(-78, 78), COLONY.y + U.rand(-30, 6),
+                '+' + a.carryAmt, RES_COL[a.carry], false, a.carry);
+            }
             a.carry = null;
             a.pile = PILES[(PILES.indexOf(a.pile) + 1 + (a.id % 2)) % 3];
             a.state = 'out';
@@ -346,7 +391,8 @@
       if (f.def.aura) {
         for (const a of S.ants) {
           if (U.dist2(a.x, a.y, f.x, f.y) < Math.pow(f.def.aura * 3.4, 2)) {
-            a.hp -= dt * 4; a.slow = .5;
+            if (!(ACT.dev && ACT.dev.god)) a.hp -= dt * 4;
+            a.slow = .5;
           }
         }
       }
@@ -363,7 +409,7 @@
         if (f.atkCd <= 0) {
           f.atkCd = f.def.atk;
           if (prey) {
-            prey.hp -= f.dmg;
+            if (!(ACT.dev && ACT.dev.god)) prey.hp -= f.dmg;
             ACT.spark(prey.x, prey.y, '#e2472f', 5);
           } else {
             S.nest = Math.max(0, S.nest - f.dmg * .0012);

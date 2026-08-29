@@ -83,7 +83,9 @@
   };
 
   function resolve(foe, myPower) {
-    const won = Math.random() < WIN_RATE;
+    const forced = ACT.dev ? ACT.dev.forceWin : null;
+    const won = forced === null || forced === undefined
+      ? Math.random() < WIN_RATE : !!forced;
     const sp = $('#spoils');
     $('#barfill').style.background = won
       ? 'linear-gradient(90deg,#8ed06a,#ffcf6b)'

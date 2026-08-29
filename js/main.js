@@ -13,6 +13,11 @@
   const cv = document.getElementById('game');
   const g = cv.getContext('2d', { alpha: false });
   let ground = null, cw = 0, ch = 0, dpr = 1, fit = { s: 1, ox: 0, oy: 0 };
+  const list = [];
+  const byY = (a, b) => a.y - b.y;
+  function setWorld() {
+    g.setTransform(fit.s * dpr, 0, 0, fit.s * dpr, fit.ox * dpr, fit.oy * dpr);
+  }
 
   /* The two UI bars are opaque, so the fit has to reserve their
      height: the play band is centred in what is actually left over,
@@ -30,6 +35,8 @@
     const s = Math.min(cw / W, ch / H, availH / (bandBot - bandTop));
     const oy = (BAR_TOP + availH / 2) - ((bandTop + bandBot) / 2) * s;
     fit = { s, ox: (cw - W * s) / 2, oy };
+    /* re-bake only when the window change is big enough to show */
+    if (ACT.sprites.built) ACT.sprites.build(s * dpr);
   }
   window.addEventListener('resize', resize);
 
@@ -99,21 +106,13 @@
     }
   }
 
-  function drawCreature(o) {
-    if (o.isFoe) {
+  function drawFoe(o) {
+    {
       const d = o.def.draw;
       if (o.dying > 0) { g.globalAlpha = Math.max(0, o.dying / .55); }
       if (d === 'centipede') ACT.bugs.centipede(g, { size: o.def.size, phase: o.phase, segs: o.segs, bite: o.bite });
       else ACT.bugs[d](g, { x: o.x, y: o.y, ang: o.ang, size: o.def.size, phase: o.phase, bite: o.bite });
       g.globalAlpha = 1;
-    } else if (o.def.kind === 'tarantula') {
-      ACT.bugs.tarantula(g, { x: o.x, y: o.y, ang: o.ang, size: o.def.size, phase: o.phase, bite: o.bite });
-    } else {
-      ACT.bugs.ant(g, {
-        x: o.x, y: o.y, ang: o.ang, size: o.def.size, phase: o.phase,
-        pal: ACT.bugs.PAL[o.def.pal], carry: o.carry, warrior: o.def.warrior,
-        bite: o.bite, t: S.t
-      });
     }
   }
 
@@ -128,7 +127,7 @@
       g.drawImage(ground, (cw - W * sc) / 2, (ch - H * sc) / 2, W * sc, H * sc);
     }
 
-    g.setTransform(fit.s * dpr, 0, 0, fit.s * dpr, fit.ox * dpr, fit.oy * dpr);
+    setWorld();
 
     /* a warm pool of light over the nest to anchor the composition */
     const lit = g.createRadialGradient(COLONY.x, COLONY.y - 30, 30, COLONY.x, COLONY.y, 430);
@@ -148,12 +147,22 @@
     pileTag(P[2].x, P[2].y - 92, 'dew', P[2].name, true);
     pileTag(COLONY.x, COLONY.y - 96, 'colony', 'Colony Hole', false);
 
-    /* painter's algorithm: everything sorted by ground contact */
-    const list = [];
-    for (const a of S.ants) list.push(a);
-    for (const f of S.foes) { f.isFoe = true; list.push(f); }
-    list.sort((a, b) => a.y - b.y);
-    for (const o of list) drawCreature(o);
+    /* painter's algorithm: everything sorted by ground contact.
+       The list is reused between frames — allocating a few thousand
+       element array every frame is pure GC churn. */
+    let n = 0;
+    for (const a of S.ants) list[n++] = a;
+    for (const f of S.foes) { f.isFoe = true; list[n++] = f; }
+    list.length = n;
+    list.sort(byY);
+
+    const wt = { S: fit.s * dpr, OX: fit.ox * dpr, OY: fit.oy * dpr };
+    for (let i = 0; i < n; i++) {
+      const o = list[i];
+      if (o.isFoe) { setWorld(); drawFoe(o); }
+      else ACT.sprites.draw(g, o, wt);
+    }
+    setWorld();
 
     drawEffects();
 
@@ -182,7 +191,11 @@
     /* An ad is a hard stop: no waves land while the player cannot
        see the screen, and a backgrounded tab must not bank time. */
     if (ACT.poki.adPlaying || document.hidden) dt = 0;
-    ACT.update(dt);
+    /* cheat.speed() runs whole extra ticks rather than stretching one,
+       so the simulation never takes a step big enough to tunnel */
+    const sp = (ACT.dev && ACT.dev.speed) || 1;
+    if (sp >= 1) { const n = Math.min(8, Math.round(sp)); for (let i = 0; i < n; i++) ACT.update(dt); }
+    else ACT.update(dt * sp);
     ACT.tickUI(dt);
     render();
     requestAnimationFrame(frame);
@@ -192,10 +205,9 @@
   function boot() {
     resize();
     ground = ACT.art.buildGround(W, H);
+    ACT.sprites.build(fit.s * dpr);
 
-    /* a starter crew so the colony is alive on the first frame */
-    for (let i = 0; i < 4; i++) { ACT.spawnAnt('worker', true); S.owned.worker++; }
-    ACT.spawnAnt('war', true); S.owned.war++;
+    ACT.startColony();
     ACT.refreshUI(true);
 
     requestAnimationFrame(frame);
