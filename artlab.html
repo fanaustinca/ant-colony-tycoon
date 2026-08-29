@@ -1,0 +1,30 @@
+<!DOCTYPE html><html><head><meta charset="utf-8"><title>Ant Colony Tycoon — art lab</title>
+<style>body{margin:0;background:#4a3520}canvas{display:block}</style></head><body>
+<canvas id="c" width="1280" height="860"></canvas>
+<script src="js/util.js"></script><script src="js/icons.js"></script>
+<script src="js/art.js"></script><script src="js/bugs.js"></script>
+<script>
+const g=document.getElementById('c').getContext('2d');
+const gr=ACT.art.buildGround(1280,860);g.drawImage(gr,0,0);
+function label(x,y,t){g.font='700 14px system-ui';g.fillStyle='#000';g.fillText(t,x+1,y+1);g.fillStyle='#ffe6bb';g.fillText(t,x,y);}
+const t=1.4;
+// row 1: ants at 3x
+const P=ACT.bugs.PAL;
+ACT.bugs.ant(g,{x:140,y:90,ang:0,size:13,phase:1.0,pal:P.worker,t});label(60,160,'Worker');
+ACT.bugs.ant(g,{x:400,y:90,ang:0,size:14,phase:2.2,pal:P.super,carry:'leaf',t});label(330,160,'Super Worker + leaf');
+ACT.bugs.ant(g,{x:700,y:90,ang:0,size:15,phase:0.4,pal:P.war,warrior:true,bite:true,t});label(640,160,'War Ant (biting)');
+ACT.bugs.tarantula(g,{x:1030,y:95,ang:0,size:15,phase:1.1,bite:true});label(950,190,'Tarantula');
+// row 2
+ACT.bugs.beetle(g,{x:150,y:300,ang:0,size:15,phase:1.0});label(70,390,'Armored Beetle');
+ACT.bugs.stinkbug(g,{x:430,y:300,ang:0,size:14,phase:1.6});label(360,400,'Stink Bug');
+ACT.bugs.scorpion(g,{x:760,y:310,ang:0,size:14,phase:1.0,bite:true});label(690,410,'Scorpion');
+ACT.bugs.mantis(g,{x:1080,y:300,ang:0,size:14,phase:1.2,bite:true});label(1000,400,'Praying Mantis');
+// row 3: centipede
+const segs=[];for(let i=0;i<13;i++)segs.push({x:900-i*40,y:520+Math.sin(i*.5)*30});
+ACT.bugs.centipede(g,{size:14,phase:1.0,segs,bite:true});label(360,600,'Giant Centipede');
+// row 4: resources
+ACT.art.leafPile(g,180,720,t,0);label(130,800,'Leaves');
+ACT.art.shroomPile(g,520,720,t,0);label(470,800,'Mushrooms');
+ACT.art.dewPile(g,860,720,t,0);label(810,800,'Honeydew');
+ACT.art.colony(g,1130,720,54,t,.6);label(1080,800,'Colony');
+</script></body></html>
